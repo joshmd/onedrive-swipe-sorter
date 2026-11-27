@@ -38,7 +38,6 @@ const UNDO_LIMIT = 10;
 type View_ = 'sort' | 'settings' | 'grid';
 
 export function Sorter({ onSignOut }: { onSignOut: () => void }) {
-  const [rootId, setRootId] = useState('');
   const [queue, setQueue] = useState<Photo[]>([]);
   const [map, setMap] = useState<SwipeMap | null>(null);
   const [prefs, setPrefs] = useState<Prefs>({ order: 'oldest' });
@@ -66,18 +65,14 @@ export function Sorter({ onSignOut }: { onSignOut: () => void }) {
   const without = (q: Photo[], photo: Photo) => q.filter((p) => p.id !== photo.id);
 
   // ---- persistence ---------------------------------------------------------
+  // shortcut: the queue is saved after a scan and when the app goes to the background, not after
+  // every swipe (that wrote megabytes per swipe). A crash mid-session can bring back photos sorted
+  // since the last save; save every N actions if that bites.
 
   const persistNow = useCallback(() => {
     if (rootRef.current && scannedAtRef.current)
       saveScanCache({ version: 1, scannedAt: scannedAtRef.current, rootId: rootRef.current, queue: queueRef.current });
   }, []);
-
-  // Save the queue a moment after it changes, so reopening the app picks up where you left off.
-  useEffect(() => {
-    if (loading) return;
-    const t = setTimeout(persistNow, 1000);
-    return () => clearTimeout(t);
-  }, [queue, loading, persistNow]);
 
   // ---- deletes -------------------------------------------------------------
 
@@ -108,11 +103,12 @@ export function Sorter({ onSignOut }: { onSignOut: () => void }) {
       await flushDeletes();
       const roll = await listCameraRoll();
       rootRef.current = roll.rootId;
-      setRootId(roll.rootId);
       const pending = await getPendingDeletes();
-      setQueue(sortPhotos(roll.photos.filter((p) => !pending.has(p.id)), order));
+      const sorted = sortPhotos(roll.photos.filter((p) => !pending.has(p.id)), order);
+      setQueue(sorted);
       scannedAtRef.current = Date.now();
       setScannedAt(scannedAtRef.current);
+      saveScanCache({ version: 1, scannedAt: scannedAtRef.current, rootId: roll.rootId, queue: sorted });
       setHist([]);
       thumbRetried.current.clear();
     },
@@ -134,7 +130,6 @@ export function Sorter({ onSignOut }: { onSignOut: () => void }) {
       if (cache && Date.now() - cache.scannedAt < MAX_AGE_MS) {
         // Recent enough: carry on from the saved queue without rescanning.
         rootRef.current = cache.rootId;
-        setRootId(cache.rootId);
         setQueue(cache.queue.filter((p) => !pending.has(p.id)));
         scannedAtRef.current = cache.scannedAt;
         setScannedAt(cache.scannedAt);
@@ -335,7 +330,6 @@ export function Sorter({ onSignOut }: { onSignOut: () => void }) {
         onOrderChange={changeOrder}
         scannedAt={scannedAt}
         onRescan={rescan}
-        excludeId={rootId}
         onChange={changeMap}
         onClose={() => setView('sort')}
         onSignOut={signOutSafely}

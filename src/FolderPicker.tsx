@@ -1,28 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { getPicturesFolder, listChildFolders, searchFolders } from './graph';
+import { getSpecialFolder, listChildFolders, searchFolders } from './graph';
 import type { Folder } from './swipeMap';
 
 type Props = {
-  /** Camera Roll's ID, hidden from the list so it can never be chosen as a destination. */
-  excludeId?: string;
   onPick: (folder: Folder) => void;
   onCancel: () => void;
 };
 
 /** Browse folders under Pictures, or type to search the whole Pictures tree. */
-export function FolderPicker({ excludeId, onPick, onCancel }: Props) {
+export function FolderPicker({ onPick, onCancel }: Props) {
   const [trail, setTrail] = useState<Folder[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const searchSeq = useRef(0);
+  // Camera Roll and its Year > Month subfolders are never offered as destinations.
+  const cameraRollPath = useRef('');
+  const allowed = (f: Folder) => f.path !== cameraRollPath.current && !f.path.startsWith(cameraRollPath.current + '/');
 
   const here = trail[trail.length - 1];
 
   useEffect(() => {
-    getPicturesFolder().then((p) => setTrail([p]), (e) => setError(String(e)));
+    Promise.all([getSpecialFolder('photos'), getSpecialFolder('cameraroll')]).then(
+      ([pictures, cameraRoll]) => {
+        cameraRollPath.current = cameraRoll.path;
+        setTrail([pictures]);
+      },
+      (e) => setError(String(e)),
+    );
   }, []);
 
   useEffect(() => {
@@ -34,14 +41,14 @@ export function FolderPicker({ excludeId, onPick, onCancel }: Props) {
       () => {
         const load = query.trim().length >= 2 ? searchFolders(query.trim(), trail[0].path) : listChildFolders(here.id);
         load
-          .then((f) => seq === searchSeq.current && setFolders(f.filter((x) => x.id !== excludeId)))
+          .then((f) => seq === searchSeq.current && setFolders(f.filter(allowed)))
           .catch((e) => seq === searchSeq.current && setError(String(e)))
           .finally(() => seq === searchSeq.current && setLoading(false));
       },
       query ? 350 : 0,
     );
     return () => clearTimeout(t);
-  }, [here, query, excludeId, trail]);
+  }, [here, query, trail]);
 
   const searching = query.trim().length >= 2;
 

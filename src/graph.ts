@@ -8,7 +8,6 @@ export type Photo = {
   name: string;
   size: number;
   parentId: string;
-  takenAt?: string;
   /** Date used for ordering: date taken, else the file's created date. */
   sortDate: string;
   isVideo: boolean;
@@ -71,7 +70,6 @@ function toPhoto(item: any): Photo | null {
     name: item.name,
     size: item.size,
     parentId: item.parentReference?.id,
-    takenAt: item.photo?.takenDateTime,
     sortDate: item.photo?.takenDateTime ?? item.fileSystemInfo?.createdDateTime ?? item.createdDateTime ?? '',
     isVideo,
     thumbnailUrl: item.thumbnails?.[0]?.large?.url,
@@ -87,14 +85,16 @@ function toPhoto(item: any): Photo | null {
 export async function listCameraRoll(): Promise<{ rootId: string; photos: Photo[] }> {
   const root: any = await graph('/me/drive/special/cameraroll?$select=id');
   const photos: Photo[] = [];
-  const walk = async (path: string) => {
-    for (const item of await listChildren(path)) {
-      if (item.folder) await walk(`/me/drive/items/${item.id}`);
-      else {
-        const p = toPhoto(item);
-        if (p) photos.push(p);
-      }
+  const walk = async (path: string): Promise<void> => {
+    const items = await listChildren(path);
+    for (const item of items) {
+      const p = !item.folder && toPhoto(item);
+      if (p) photos.push(p);
     }
+    // Year > Month subfolders, a few at a time rather than one after another.
+    const folders = items.filter((i) => i.folder);
+    for (let i = 0; i < folders.length; i += 4)
+      await Promise.all(folders.slice(i, i + 4).map((f) => walk(`/me/drive/items/${f.id}`)));
   };
   await walk(`/me/drive/items/${root.id}`);
   return { rootId: root.id, photos };
@@ -119,9 +119,9 @@ function toFolder(item: any): Folder {
   return { id: item.id, name: item.name, path: parent ? `${parent}/${item.name}` : item.name };
 }
 
-/** The Pictures folder (special folder alias, so it works whatever its display name). */
-export async function getPicturesFolder(): Promise<Folder> {
-  return toFolder(await graph('/me/drive/special/photos?$select=id,name,parentReference'));
+/** A special folder ("photos" = Pictures, "cameraroll" = Camera Roll), whatever its display name. */
+export async function getSpecialFolder(name: 'photos' | 'cameraroll'): Promise<Folder> {
+  return toFolder(await graph(`/me/drive/special/${name}?$select=id,name,parentReference`));
 }
 
 /** Child folders of a folder, sorted by name. */
@@ -136,17 +136,30 @@ export async function listChildFolders(folderId: string): Promise<Folder[]> {
   return folders.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Folders under Pictures whose name matches the query. */
+const SEARCH_PAGES = 5;
+
+/**
+ * Folders under Pictures whose name matches the query. Search mixes files and
+ * folders, and photo names like PXL_2024… match years, so read several pages.
+ */
 export async function searchFolders(query: string, picturesPath: string): Promise<Folder[]> {
   const q = query.replace(/'/g, "''");
-  const page: any = await graph(
-    `/me/drive/root/search(q='${encodeURIComponent(q)}')?$select=id,name,folder,parentReference&$top=100`,
-  );
   const needle = query.toLowerCase();
-  return page.value
-    .filter((i: any) => i.folder && i.name.toLowerCase().includes(needle))
-    .map(toFolder)
-    .filter((f: Folder) => f.path.startsWith(picturesPath + '/'));
+  const hits: any[] = [];
+  let next: string | undefined =
+    `/me/drive/root/search(q='${encodeURIComponent(q)}')?$select=id,name,folder,parentReference&$top=200`;
+  for (let page = 0; next && page < SEARCH_PAGES; page++) {
+    const res: any = await graph(next);
+    hits.push(...res.value.filter((i: any) => i.folder && i.name.toLowerCase().includes(needle)));
+    next = res['@odata.nextLink'];
+  }
+  // Search results may leave out the folder's path; a direct lookup always has it.
+  const withPath = await Promise.all(
+    hits.map((i) =>
+      i.parentReference?.path ? i : graph(`/me/drive/items/${i.id}?$select=id,name,parentReference`),
+    ),
+  );
+  return withPath.map(toFolder).filter((f) => f.path.startsWith(picturesPath + '/'));
 }
 
 /**

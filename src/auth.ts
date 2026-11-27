@@ -26,6 +26,14 @@ function store(res: AuthSession.TokenResponse) {
   if (current.refreshToken) SecureStore.setItemAsync(REFRESH_KEY, current.refreshToken);
 }
 
+/** Thrown when there is no usable sign-in, as opposed to no network. */
+export class NotSignedInError extends Error {
+  constructor() {
+    super('Not signed in');
+  }
+}
+
+/** False only when Microsoft rejects the refresh token. Network errors are thrown. */
 async function refresh(refreshToken: string): Promise<boolean> {
   if (!discoveryCache) discoveryCache = await AuthSession.fetchDiscoveryAsync(AUTHORITY);
   try {
@@ -35,8 +43,9 @@ async function refresh(refreshToken: string): Promise<boolean> {
     );
     store(res);
     return true;
-  } catch {
-    return false;
+  } catch (e) {
+    if (e instanceof AuthSession.TokenError) return false;
+    throw e;
   }
 }
 
@@ -45,7 +54,7 @@ export async function getAccessToken(): Promise<string> {
   if (current && current.expiresAt - 60_000 > Date.now()) return current.accessToken;
   const rt = current?.refreshToken ?? (await SecureStore.getItemAsync(REFRESH_KEY));
   if (clientId && rt && (await refresh(rt))) return current!.accessToken;
-  throw new Error('Not signed in');
+  throw new NotSignedInError();
 }
 
 export async function signOut() {
@@ -65,11 +74,12 @@ export function useMicrosoftSignIn(appClientId: string) {
     discovery,
   );
 
-  // Try a silent sign-in from the stored refresh token.
+  // Try a silent sign-in from the stored refresh token. With no network we can't tell yet,
+  // so carry on as signed in and let the scan screen show the error and a Retry button.
   useEffect(() => {
     getAccessToken().then(
       () => setSignedIn(true),
-      () => setSignedIn(false),
+      (e) => setSignedIn(!(e instanceof NotSignedInError)),
     );
   }, []);
 

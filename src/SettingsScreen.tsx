@@ -10,7 +10,6 @@ type Props = {
   onOrderChange: (order: SortOrder) => void;
   scannedAt: number;
   onRescan: () => void;
-  excludeId?: string;
   onChange: (map: SwipeMap) => void;
   onClose: () => void;
   onSignOut: () => void;
@@ -25,13 +24,12 @@ function describe(a: SwipeAction): string {
   return 'Nothing';
 }
 
-export function SettingsScreen({ map, order, onOrderChange, scannedAt, onRescan, excludeId, onChange, onClose, onSignOut }: Props) {
+export function SettingsScreen({ map, order, onOrderChange, scannedAt, onRescan, onChange, onClose, onSignOut }: Props) {
   const [picking, setPicking] = useState<Direction | null>(null);
 
   if (picking)
     return (
       <FolderPicker
-        excludeId={excludeId}
         onCancel={() => setPicking(null)}
         onPick={(folder) => {
           onChange({ ...map, [picking]: { type: 'move', folder } });

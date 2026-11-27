@@ -18,7 +18,8 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "dev.josh.swipesorter"
+      "package": "dev.josh.swipesorter",
+      "allowBackup": false
     },
     "web": {
       "favicon": "./assets/favicon.png"
